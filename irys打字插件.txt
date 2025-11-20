@@ -1,0 +1,161 @@
+// ==UserScript==
+// @name         SpriteType 自动打字 + 自动 Tab 脚本
+// @namespace    http://661100.xyz/
+// @version      1.4
+// @description  自动输入 SpriteType 单词并在结束后自动按下 Tab 进入下一轮，优化双 Tab 重启（提交后停顿6秒）
+// @author       DanDan的脚本
+// @match        https://spritetype.irys.xyz/*
+// @grant        none
+// ==/UserScript==
+
+(async function autoTypeSprite() {
+    console.log("[SpriteType] 自动打字启动");
+    
+    // 配置参数 - 可根据需要调整
+    const SUBMIT_DELAY = 20000; // 提交按钮点击后的等待时间（毫秒）
+    const DOUBLE_TAB_DELAY = 2000; // 双Tab之间的延迟时间（毫秒）
+    const POST_ROUND_DELAY = 2000; // 回合结束后的等待时间（毫秒）
+    const POST_PLAY_AGAIN_DELAY = 3000; // 点击Play Again后的等待时间（毫秒）
+
+    function sleep(ms) {
+        return new Promise(resolve => setTimeout(resolve, ms));
+    }
+
+    function triggerInput(input, value) {
+        const nativeInputValueSetter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+        const inputEvent = new Event('input', { bubbles: true });
+        const keydownEvent = new KeyboardEvent('keydown', { key: value[value.length - 1], bubbles: true });
+        const keyupEvent = new KeyboardEvent('keyup', { key: value[value.length - 1], bubbles: true });
+
+        nativeInputValueSetter.call(input, value);
+        input.dispatchEvent(inputEvent);
+        input.dispatchEvent(keydownEvent);
+        input.dispatchEvent(keyupEvent);
+    }
+
+    function clickElement(element) {
+        if (element && !element.disabled) {
+            try {
+                element.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, cancelable: true, view: window }));
+                element.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, view: window }));
+                element.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, view: window }));
+                element.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
+                console.log(`✅ 点击元素: ${element.textContent.trim()}`);
+                return true;
+            } catch (e) {
+                console.log(`❌ 点击失败: ${e.message}`);
+                return false;
+            }
+        }
+        return false;
+    }
+
+    function triggerSingleTab() {
+        const el = document.activeElement;
+        if (el) {
+            el.dispatchEvent(new KeyboardEvent('keydown', {key: 'Tab', code: 'Tab', keyCode: 9, which: 9, bubbles: true}));
+            el.dispatchEvent(new KeyboardEvent('keyup', {key: 'Tab', code: 'Tab', keyCode: 9, which: 9, bubbles: true}));
+        }
+    }
+
+    function findButton(text) {
+        const buttons = document.querySelectorAll('button');
+        return Array.from(buttons).find(btn => btn.textContent.includes(text));
+    }
+
+    async function waitForInputFocusAndNewWord(maxAttempts = 10) {
+        let attempts = 0;
+        while (attempts < maxAttempts) {
+            const input = document.querySelector('input[type="text"]');
+            const wordElems = document.querySelectorAll('div[class*="text-"]');
+            const activeWord = Array.from(wordElems).find(el =>
+                el.innerText.trim().length > 0 &&
+                window.getComputedStyle(el).color === 'rgb(255, 255, 255)'
+            );
+
+            if (input && document.activeElement === input && activeWord) {
+                return true;
+            }
+            triggerSingleTab();
+            await sleep(500);
+            attempts++;
+        }
+        return false;
+    }
+
+    async function triggerDoubleTab() {
+        console.log(`🔄🔄 模拟双 Tab 键（间隔${DOUBLE_TAB_DELAY/1000}秒）`);
+        triggerSingleTab();
+        await sleep(DOUBLE_TAB_DELAY); // 使用配置的双Tab延迟时间
+        triggerSingleTab();
+    }
+
+    while (true) {
+        const input = document.querySelector('input[type="text"]');
+        if (!input) {
+            await sleep(1000);
+            continue;
+        }
+
+        input.focus();
+        input.click();
+
+        const submitButton = findButton('Submit to Leaderboard');
+        if (submitButton) {
+            while (!clickElement(submitButton)) await sleep(500);
+            console.log(`⏳ 提交后等待 ${SUBMIT_DELAY/1000} 秒`);
+            await sleep(SUBMIT_DELAY); // 使用配置的提交后延迟时间
+
+            const playAgainButton = findButton('Play Again');
+            if (playAgainButton) {
+                while (!clickElement(playAgainButton)) await sleep(500);
+                await sleep(POST_PLAY_AGAIN_DELAY); // 使用配置的延迟时间
+                await waitForInputFocusAndNewWord();
+                triggerSingleTab();
+                continue;
+            }
+        }
+
+        const wordElems = document.querySelectorAll('div[class*="text-"]');
+        const activeWord = Array.from(wordElems).find(el =>
+            el.innerText.trim().length > 0 &&
+            window.getComputedStyle(el).color === 'rgb(255, 255, 255)'
+        );
+
+        if (!activeWord) {
+            await sleep(1000);
+            continue;
+        }
+
+        const word = activeWord.innerText.trim();
+        console.log(`📝 正在输入: ${word}`);
+        let current = '';
+        for (const char of word) {
+            current += char;
+            triggerInput(input, current);
+            await sleep(80 + Math.random() * 20);
+        }
+
+        triggerInput(input, current + ' ');
+        await sleep(200);
+
+        if (wordElems.length === 1) {
+            console.log(`⏳ 等待 ${POST_ROUND_DELAY/1000} 秒后触发双Tab`);
+            await sleep(POST_ROUND_DELAY); // 使用配置的延迟时间
+            await triggerDoubleTab(); // 调用修改后的双Tab函数
+            await sleep(1000);
+
+            // 备用机制：如果双 Tab 无效，尝试点击 Play Again 按钮
+            const playAgainButton = findButton('Play Again');
+            if (playAgainButton) {
+                console.log("🔄 双 Tab 可能失败，尝试点击 Play Again 按钮");
+                while (!clickElement(playAgainButton)) await sleep(500);
+                await sleep(POST_PLAY_AGAIN_DELAY); // 使用配置的延迟时间
+                await waitForInputFocusAndNewWord();
+                triggerSingleTab();
+            }
+        }
+
+        await sleep(500);
+    }
+})();
